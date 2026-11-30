@@ -31,6 +31,9 @@ class OcppServe extends Command
     /** @var array<string, float> */
     private array $lastTelemetryPollAt = [];
 
+    /** @var array<string, float> "stationId:connectorId" => when the station last sent MeterValues (unix) */
+    private array $lastMeterValuesAt = [];
+
     /** @var array<string, list<float>> station identity => handshake timestamps (unix) */
     private array $handshakeAttempts = [];
 
@@ -968,6 +971,9 @@ class OcppServe extends Command
     {
         $transactionId = (string) ($payload['transactionId'] ?? '');
         $connectorId = (int) ($payload['connectorId'] ?? 0);
+        if ($connectorId > 0) {
+            $this->lastMeterValuesAt[$station->id . ':' . $connectorId] = microtime(true);
+        }
         $metrics = app(OcppMeterValuesParser::class)->parse($payload['meterValue'] ?? []);
         $meterKwh = $metrics['energy_kwh'];
 
@@ -1347,6 +1353,12 @@ class OcppServe extends Command
                 $key = $station->id . ':' . $connectorId;
 
                 if (($this->lastTelemetryPollAt[$key] ?? 0) + $intervalSeconds > $now) {
+                    continue;
+                }
+
+                // The station already sends periodic MeterValues (MeterValueSampleInterval);
+                // only poll as a fallback when it has gone quiet, or every sample arrives twice.
+                if (($this->lastMeterValuesAt[$key] ?? 0) + ($intervalSeconds * 2) > $now) {
                     continue;
                 }
 
