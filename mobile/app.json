@@ -3,7 +3,7 @@
     "name": "V CHARGE",
     "slug": "v-charge",
     "scheme": "vcharge",
-    "version": "1.0.7",
+    "version": "1.0.8",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -17,7 +17,7 @@
       "ios"
     ],
     "android": {
-      "versionCode": 11,
+      "versionCode": 12,
       "permissions": [
         "CAMERA",
         "ACCESS_COARSE_LOCATION",
@@ -34,7 +34,7 @@
       }
     },
     "ios": {
-      "buildNumber": "10",
+      "buildNumber": "11",
       "infoPlist": {
         "CFBundleDisplayName": "V CHARGE",
         "CFBundleName": "V CHARGE",
