@@ -867,7 +867,7 @@ class OcppServe extends Command
                 ->whereNull('end_time')
                 ->where(function ($query): void {
                     $query->whereNull('ocpp_transaction_id')
-                        ->orWhereColumn('ocpp_transaction_id', 'id');
+                        ->orWhereRaw('ocpp_transaction_id = CAST(id AS VARCHAR)');
                 });
 
             if ($station->expectedConnectorCount() > 1) {
@@ -2066,7 +2066,7 @@ class OcppServe extends Command
         $query = ChargingSession::query()
             ->where('station_id', $station->id)
             ->whereNull('end_time')
-            ->whereColumn('ocpp_transaction_id', 'id')
+            ->whereRaw('ocpp_transaction_id = CAST(id AS VARCHAR)')
             ->where('start_source', 'app')
             ->where('created_at', '>=', now()->subMinutes(15));
 
