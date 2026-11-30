@@ -24,7 +24,7 @@ import { useAppResumeRefresh } from "../hooks/useAppResumeRefresh";
 import { useScreenFocusLoad } from "../hooks/useScreenFocusLoad";
 import { useSessionLivePoll } from "../hooks/useSessionLivePoll";
 import { buildChargingStartPayload } from "../utils/chargeLimit";
-import { activeSessionsAtStation, findNextStartableConnector, findResumableConnector, pickPrimaryActiveSession } from "../utils/chargingSessions";
+import { activeSessionsAtStation, findNextStartableConnector, pickPrimaryActiveSession } from "../utils/chargingSessions";
 import { getApiErrorMessage } from "../utils/apiErrors";
 import { formatTariffPriceLabel, isFreeChargingAccount, usesWalletAccount } from "../utils/accountType";
 import { downloadInvoiceFile } from "../utils/invoices";
@@ -313,7 +313,7 @@ export default function ChargingScreen() {
     };
   }, [stoppingSessionId, lastResult, activeSessions, activeSession, handleSessionCompleted]);
 
-  const { liveStatus: sessionLiveStatus, canResume: liveCanResume, connectorStatus: liveConnectorStatus } = useSessionLivePoll({
+  const { liveStatus: sessionLiveStatus, connectorStatus: liveConnectorStatus } = useSessionLivePoll({
     session: displaySession,
     setActiveSession,
     onSessionCompleted: handleSessionCompleted,
@@ -328,21 +328,6 @@ export default function ChargingScreen() {
       || liveStatus?.connector_status
       || ""
   );
-  const resumableConnector = useMemo(() => {
-    const preferred = displaySession?.ocpp_connector_id
-      ?? lastResult?.session?.ocpp_connector_id
-      ?? null;
-    return findResumableConnector(selectedStation, preferred);
-  }, [selectedStation, displaySession, lastResult]);
-
-  const autoStoppedSession = displaySession?.stop_source === "suspended_ev"
-    || lastResult?.session?.stop_source === "suspended_ev";
-  const showResume =
-    Boolean(resolvedStationId)
-    && !autoStoppedSession
-    && (liveCanResume || Boolean(resumableConnector?.can_resume))
-    && (Boolean(displaySession) || Boolean(lastResult) || Boolean(resumableConnector));
-
   const phase = canStartAnotherPort
     ? PHASE.READY
     : displaySession
@@ -618,43 +603,6 @@ export default function ChargingScreen() {
     }
   };
 
-  const handleResume = async () => {
-    if (!resolvedStationId) {
-      Alert.alert("Continua", "Nu am identificat statia.");
-      return;
-    }
-
-    try {
-      setLoading(true);
-      const payload = {
-        station_id: Number(resolvedStationId),
-      };
-
-      if (displaySession?.id) {
-        payload.session_id = Number(displaySession.id);
-      }
-      const connectorId =
-        displaySession?.ocpp_connector_id
-        ?? resumableConnector?.id
-        ?? lastResult?.session?.ocpp_connector_id;
-      if (connectorId) {
-        payload.connector_id = Number(connectorId);
-      }
-
-      const response = await apiClient.post("/charging/resume", payload);
-      setActiveSession(response.data.session);
-      setLastResult(null);
-      setStartAnotherPort(false);
-      void refreshActiveSession().catch(() => null);
-      void loadChargingData("silent").catch(() => null);
-      Alert.alert("Continua", response.data.message || "Repornire trimisa pe acelasi port.");
-    } catch (error) {
-      Alert.alert("Continua esuat", getApiErrorMessage(error));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const clearance = tabBarClearance(insets);
   const showActionBar = phase !== PHASE.IDLE && phase !== PHASE.COMPLETE;
   const bottomPad = showActionBar ? clearance + ACTION_BAR_HEIGHT + 24 : clearance + 20;
@@ -689,9 +637,6 @@ export default function ChargingScreen() {
             pricePerKwh={pricePerKwh}
             freeCharging={freeCharging}
             onDone={handleDismissSummary}
-            showResume={showResume}
-            onResume={handleResume}
-            resumeLoading={loading}
           />
         ) : (
           <SessionDashboard
@@ -699,9 +644,6 @@ export default function ChargingScreen() {
             station={selectedStation}
             liveStatus={liveStatus}
             connectorStatus={connectorStatus}
-            showResume={showResume}
-            onResume={handleResume}
-            resumeLoading={loading}
             durationLabel={durationLabel}
             kwhParts={kwhParts}
             estimatedCost={estimatedCost}
@@ -737,7 +679,6 @@ export default function ChargingScreen() {
           loading={loading}
           stopping={isStopping}
           canStart={canStart}
-          showResume={showResume && (phase === PHASE.CHARGING || phase === PHASE.READY)}
           resolvedStationId={resolvedStationId}
           canStartAnotherPort={canStartAnotherPort}
           nextStartConnector={nextStartConnector}
@@ -747,7 +688,6 @@ export default function ChargingScreen() {
           portOptions={portOptions}
           onScan={handleOpenScanner}
           onStart={handleStartPress}
-          onResume={handleResume}
           onStop={confirmStop}
           onCancelSecondPort={() => setStartAnotherPort(false)}
         />
@@ -833,9 +773,6 @@ function SessionDashboard({
   station,
   liveStatus,
   connectorStatus,
-  showResume,
-  onResume,
-  resumeLoading,
   durationLabel,
   kwhParts,
   estimatedCost,
@@ -866,12 +803,18 @@ function SessionDashboard({
   const ocppStatus = effectiveOcppConnection(station);
   const rawConnectorStatus = connectorStatus || liveStatus?.connector_status || "";
   const statusLabel = connectorStatusLabel(rawConnectorStatus);
-  const pauseHint = connectorStatusHint(rawConnectorStatus);
   const barWidth = chargePulse.interpolate({
     inputRange: [0, 1],
     outputRange: ["8%", "88%"],
   });
   const ports = portOptions.length > 0 ? portOptions : startCandidates;
+  const chosenPort = ports.find((port) => Number(port.id) === Number(selectedStartConnectorId))
+    ?? (ports.length === 1 ? ports[0] : null);
+  // A stopped session is never resumed; from Finishing the station often refuses a new
+  // start until the cable is replugged.
+  const showReplugHint = !isCharging && (
+    chosenPort ? chosenPort.status === "Finishing" : ports.length === 0 && rawConnectorStatus === "Finishing"
+  );
 
   return (
     <View style={styles.dashboard}>
@@ -894,26 +837,15 @@ function SessionDashboard({
         <Chip icon="cash" text={priceChipLabel || `${pricePerKwh.toFixed(2)} ${currency}/kWh`} />
       </View>
 
-      {showResume ? (
-        <View style={styles.resumeBanner}>
-          <MaterialCommunityIcons name="pause-circle-outline" size={22} color={C.accent} />
+      {showReplugHint ? (
+        <View style={styles.noticeBanner}>
+          <MaterialCommunityIcons name="power-plug-outline" size={22} color={C.accent} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.resumeTitle}>Incarcare in pauza</Text>
-            <Text style={styles.resumeBody}>
-              {pauseHint ?? "Incarcarea este oprita momentan."} Apasa Continua ca sa repornesti pe acelasi port.
+            <Text style={styles.noticeTitle}>Sesiunea anterioara s-a incheiat</Text>
+            <Text style={styles.noticeBody}>
+              {connectorStatusHint("Finishing")} Scoate si reconecteaza cablul, apoi apasa Porneste.
             </Text>
           </View>
-          <Pressable
-            disabled={resumeLoading}
-            onPress={onResume}
-            style={({ pressed }) => [styles.resumeBtn, resumeLoading && styles.btnDisabled, pressed && styles.btnPressed]}
-          >
-            {resumeLoading ? (
-              <ActivityIndicator color={C.onAccent} />
-            ) : (
-              <Text style={styles.resumeBtnText}>Continua</Text>
-            )}
-          </Pressable>
         </View>
       ) : null}
 
@@ -1081,7 +1013,6 @@ function FloatingActions({
   loading,
   stopping = false,
   canStart,
-  showResume,
   resolvedStationId,
   canStartAnotherPort,
   nextStartConnector,
@@ -1091,7 +1022,6 @@ function FloatingActions({
   portOptions = [],
   onScan,
   onStart,
-  onResume,
   onStop,
   onCancelSecondPort,
 }) {
@@ -1119,22 +1049,6 @@ function FloatingActions({
             <Pressable style={({ pressed }) => [styles.floatingSecondary, pressed && styles.btnPressed]} onPress={onScan}>
               <MaterialCommunityIcons name="qrcode-scan" size={20} color={C.text} />
             </Pressable>
-            {showResume && !stopping ? (
-              <Pressable
-                style={({ pressed }) => [styles.floatingResume, loading && styles.btnDisabled, pressed && styles.btnPressed]}
-                onPress={onResume}
-                disabled={loading || !resolvedStationId}
-              >
-                {loading ? (
-                  <ActivityIndicator color={C.onAccent} />
-                ) : (
-                  <>
-                    <MaterialCommunityIcons name="play" size={20} color={C.onAccent} />
-                    <Text style={styles.floatingResumeText}>Continua</Text>
-                  </>
-                )}
-              </Pressable>
-            ) : null}
             <Pressable
               style={({ pressed }) => [styles.floatingStop, (loading || stopping || !resolvedStationId) && styles.btnDisabled, pressed && styles.btnPressed]}
               onPress={onStop}
@@ -1182,37 +1096,20 @@ function FloatingActions({
             <Pressable style={({ pressed }) => [styles.floatingSecondary, pressed && styles.btnPressed]} onPress={onScan}>
               <MaterialCommunityIcons name="qrcode-scan" size={20} color={C.text} />
             </Pressable>
-            {showResume ? (
-              <Pressable
-                style={({ pressed }) => [styles.floatingResume, loading && styles.btnDisabled, pressed && styles.btnPressed]}
-                onPress={onResume}
-                disabled={loading || !resolvedStationId}
-              >
-                {loading ? (
-                  <ActivityIndicator color={C.onAccent} />
-                ) : (
-                  <>
-                    <MaterialCommunityIcons name="play" size={20} color={C.onAccent} />
-                    <Text style={styles.floatingResumeText}>Continua</Text>
-                  </>
-                )}
-              </Pressable>
-            ) : (
-              <Pressable
-                style={({ pressed }) => [styles.floatingPrimary, (!canStart || loading) && styles.btnDisabled, pressed && styles.btnPressed]}
-                onPress={onStart}
-                disabled={!canStart || loading}
-              >
-                {loading ? (
-                  <ActivityIndicator color={C.onAccent} />
-                ) : (
-                  <>
-                    <MaterialCommunityIcons name="lightning-bolt" size={22} color={C.onAccent} />
-                    <Text style={styles.floatingPrimaryText}>{startLabel}</Text>
-                  </>
-                )}
-              </Pressable>
-            )}
+            <Pressable
+              style={({ pressed }) => [styles.floatingPrimary, (!canStart || loading) && styles.btnDisabled, pressed && styles.btnPressed]}
+              onPress={onStart}
+              disabled={!canStart || loading}
+            >
+              {loading ? (
+                <ActivityIndicator color={C.onAccent} />
+              ) : (
+                <>
+                  <MaterialCommunityIcons name="lightning-bolt" size={22} color={C.onAccent} />
+                  <Text style={styles.floatingPrimaryText}>{startLabel}</Text>
+                </>
+              )}
+            </Pressable>
           </>
         )}
       </View>
@@ -1240,9 +1137,6 @@ function SessionSummary({
   pricePerKwh,
   freeCharging,
   onDone,
-  showResume,
-  onResume,
-  resumeLoading,
 }) {
   const [downloading, setDownloading] = useState(false);
   const session = lastResult?.session ?? {};
@@ -1334,23 +1228,6 @@ function SessionSummary({
           </Pressable>
         ) : null}
       </View>
-
-      {showResume ? (
-        <Pressable
-          disabled={resumeLoading}
-          onPress={onResume}
-          style={({ pressed }) => [styles.summarySecondaryBtn, resumeLoading && styles.btnDisabled, pressed && styles.btnPressed]}
-        >
-          {resumeLoading ? (
-            <ActivityIndicator color={C.accent} />
-          ) : (
-            <>
-              <MaterialCommunityIcons name="play" size={18} color={C.accent} />
-              <Text style={styles.summarySecondaryText}>Continua pe acelasi port</Text>
-            </>
-          )}
-        </Pressable>
-      ) : null}
 
       <Pressable onPress={onDone} style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}>
         <MaterialCommunityIcons name="check" size={20} color={C.onAccent} />
@@ -1832,20 +1709,8 @@ const styles = StyleSheet.create({
     backgroundColor: C.accentSoft,
   },
   summaryInvoiceText: { flex: 1, color: C.text, fontSize: 13, fontWeight: "800" },
-  summarySecondaryBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    minHeight: 50,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: C.borderAccent,
-    backgroundColor: C.card,
-  },
-  summarySecondaryText: { color: C.accent, fontSize: 14, fontWeight: "900" },
 
-  resumeBanner: {
+  noticeBanner: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
@@ -1855,28 +1720,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.borderAccent,
   },
-  resumeTitle: { color: C.text, fontSize: 14, fontWeight: "900" },
-  resumeBody: { color: C.textMuted, fontSize: 12, fontWeight: "600", marginTop: 2, lineHeight: 16 },
-  resumeBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: C.accent,
-    minWidth: 88,
-    alignItems: "center",
-  },
-  resumeBtnText: { color: C.onAccent, fontSize: 13, fontWeight: "900" },
-  floatingResume: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: C.accent,
-    borderRadius: 14,
-    minHeight: 52,
-  },
-  floatingResumeText: { color: C.onAccent, fontSize: 15, fontWeight: "900" },
+  noticeTitle: { color: C.text, fontSize: 14, fontWeight: "900" },
+  noticeBody: { color: C.textMuted, fontSize: 12, fontWeight: "600", marginTop: 2, lineHeight: 16 },
 
   floatingWrap: {
     position: "absolute",

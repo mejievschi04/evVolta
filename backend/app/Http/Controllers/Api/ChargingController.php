@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\ChargingSession;
 use App\Models\Station;
 use App\Services\AuditLogService;
-use App\Services\ChargingResumeService;
 use App\Services\ChargingStopService;
 use App\Services\OcppService;
 use App\Services\SessionPresentationService;
@@ -23,7 +22,6 @@ class ChargingController extends Controller
         private readonly OcppService $ocppService,
         private readonly AuditLogService $auditLogService,
         private readonly ChargingStopService $chargingStopService,
-        private readonly ChargingResumeService $chargingResumeService,
         private readonly WalletService $walletService,
         private readonly SessionPresentationService $sessionPresentationService,
     ) {
@@ -456,42 +454,15 @@ class ChargingController extends Controller
         ], 201);
     }
 
+    /**
+     * "Continua" was removed (resume from SuspendedEV/Finishing was rejected by the station
+     * or picked the wrong port). Older app versions still call this endpoint.
+     */
     public function resume(Request $request): JsonResponse
     {
-        $payload = $request->validate([
-            'station_id' => 'required|exists:stations,id',
-            'session_id' => 'nullable|integer|exists:charging_sessions,id',
-            'connector_id' => 'nullable|integer|min:1|max:8',
-        ]);
-
-        $station = Station::query()->find($payload['station_id']);
-
-        if (! $station) {
-            return response()->json(['message' => 'Statia nu a fost gasita.'], 404);
-        }
-
-        try {
-            $result = $this->chargingResumeService->resume(
-                $request->user(),
-                $station,
-                isset($payload['session_id']) ? (int) $payload['session_id'] : null,
-                isset($payload['connector_id']) ? (int) $payload['connector_id'] : null,
-            );
-        } catch (RuntimeException $exception) {
-            $this->rethrowIfInfrastructure($exception);
-
-            return response()->json([
-                'message' => $exception->getMessage(),
-            ], $this->httpStatusFor($exception, 422));
-        }
-
         return response()->json([
-            'message' => 'Incarcarea continua pe acelasi port.',
-            'session' => $this->sessionPresentationService->presentForUser($result['session']),
-            'previous_session_id' => $result['previous_session']?->id,
-            'ocpp' => $result['ocpp'],
-            'connector_id' => $result['connector_id'],
-        ], 201);
+            'message' => 'Sesiunea s-a încheiat. Apasă „Pornește” pentru o sesiune nouă.',
+        ], 422);
     }
 
     public function stop(Request $request): JsonResponse

@@ -12,7 +12,6 @@ export function useSessionLivePoll({
 }) {
   const isFocused = useIsFocused();
   const [liveStatus, setLiveStatus] = useState(null);
-  const [canResume, setCanResume] = useState(false);
   const [connectorStatus, setConnectorStatus] = useState(null);
   const onCompletedRef = useRef(onSessionCompleted);
   onCompletedRef.current = onSessionCompleted;
@@ -50,7 +49,6 @@ export function useSessionLivePoll({
         completedIdRef.current = sessionId;
         setActiveSession(null);
         setLiveStatus(null);
-        setCanResume(false);
         setConnectorStatus(null);
         onCompletedRef.current?.({
           session: completed.session,
@@ -67,7 +65,6 @@ export function useSessionLivePoll({
         setLiveStatus(data.live_status);
       }
 
-      setCanResume(Boolean(data.can_resume));
       setConnectorStatus(
         data.connector_status
           ?? data.live_status?.connector_status
@@ -83,7 +80,6 @@ export function useSessionLivePoll({
   useEffect(() => {
     if (!enabled) {
       setLiveStatus(null);
-      setCanResume(false);
       setConnectorStatus(null);
       return undefined;
     }
@@ -96,5 +92,5 @@ export function useSessionLivePoll({
     return () => clearInterval(timer);
   }, [enabled, intervalMs, pollLive]);
 
-  return { liveStatus, canResume, connectorStatus, refreshLive: pollLive };
+  return { liveStatus, connectorStatus, refreshLive: pollLive };
 }

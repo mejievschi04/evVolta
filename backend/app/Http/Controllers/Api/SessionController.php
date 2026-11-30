@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ChargingSession;
 use App\Models\Invoice;
-use App\Services\ChargingResumeService;
 use App\Services\ChargingStopService;
 use App\Services\SessionPresentationService;
 use App\Services\UsageStatisticsService;
@@ -156,10 +155,8 @@ class SessionController extends Controller
             'stream_version' => $session->updated_at?->toIso8601String(),
             'session' => $session->load('station'),
             'live_status' => $liveStatus,
-            'can_resume' => $station
-                && ! $session->end_time
-                && ! $session->stoppedAfterEvPause()
-                && app(ChargingResumeService::class)->connectorCanResume($station, $connectorId),
+            // "Continua" was removed; older app versions must not offer it.
+            'can_resume' => false,
             ...($session->end_time ? [
                 'session_completed' => [
                     'session' => $session,

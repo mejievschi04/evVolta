@@ -445,18 +445,6 @@ class Station extends Model
             ->exists();
     }
 
-    private function userSessionBlocksResume(int $connectorId, int $userId): bool
-    {
-        $latest = ChargingSession::query()
-            ->where('station_id', $this->id)
-            ->where('ocpp_connector_id', $connectorId)
-            ->where('user_id', $userId)
-            ->latest('id')
-            ->first();
-
-        return $latest?->stoppedAfterEvPause() ?? false;
-    }
-
     /**
      * Porturi pe care utilizatorul curent poate porni (nu sunt ocupate de alt user).
      *
@@ -984,10 +972,9 @@ class Station extends Model
                     // Reservations were removed; kept for older app versions.
                     'can_reserve' => false,
                     'is_stale_finishing' => $status === 'Finishing' && ! $this->hasActiveSessionOnConnector($id),
-                    'can_resume' => $user
-                        && in_array($status, ['SuspendedEV', 'SuspendedEVSE', 'Finishing'], true)
-                        && ! $this->connectorOccupiedByOtherUser($id, (int) $user->id)
-                        && ! $this->userSessionBlocksResume($id, (int) $user->id),
+                    // "Continua" was removed: a stopped session is restarted with a new Start.
+                    // Kept false so older app versions never pick a connector to resume.
+                    'can_resume' => false,
                     'has_active_session' => $this->hasActiveSessionOnConnector($id),
                     ...$this->connectorTelemetryFields(is_array($connector['live_meter'] ?? null) ? $connector['live_meter'] : []),
                 ];

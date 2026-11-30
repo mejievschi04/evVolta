@@ -362,7 +362,7 @@ class OcppStopTransactionGraceTest extends TestCase
         $this->assertFalse(collect($station->fresh()->liveStatus(null, $session->user)['connectors'] ?? [])
             ->firstWhere('id', 1)['can_resume'] ?? true);
         $this->postJson('/api/charging/resume', ['station_id' => $station->id, 'session_id' => $session->id, 'connector_id' => 1])
-            ->assertStatus(422)->assertJsonPath('message', 'Sesiunea a fost oprita automat dupa pauza masinii. Asteapta finalizarea opririi, apoi porneste o sesiune noua.');
+            ->assertStatus(422)->assertJsonPath('message', 'Sesiunea s-a încheiat. Apasă „Pornește” pentru o sesiune nouă.');
 
         // Even Charging after the deadline cannot reopen the session or cancel its stop.
         $this->statusNotification($station, 'Charging');

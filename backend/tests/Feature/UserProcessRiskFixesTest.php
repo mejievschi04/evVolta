@@ -558,68 +558,6 @@ class UserProcessRiskFixesTest extends TestCase
             );
     }
 
-    public function test_resume_carry_uses_settled_charge_not_estimate(): void
-    {
-        config([
-            'billing.prepaid_wallet_enabled' => true,
-            'services.ocpp.mode' => 'simulator',
-        ]);
-        Tariff::query()->create(['price_per_kwh' => 0.50]);
-
-        $user = $this->createAppUser([
-            'email' => 'resume-carry@example.test',
-            'wallet_balance' => 100,
-        ]);
-
-        $station = Station::query()->create([
-            'name' => 'Resume Carry',
-            'location' => 'Depou',
-            'status' => Station::STATUS_CHARGING,
-            'ocpp_identity' => 'resume-carry-01',
-            'ocpp_version' => '1.6J',
-            'ocpp_connection_status' => Station::OCPP_CONNECTION_CONNECTED,
-            'last_heartbeat_at' => now(),
-            'ocpp_configuration' => [
-                'NumberOfConnectors' => 1,
-                'connectors' => [
-                    1 => ['connectorId' => 1, 'status' => 'SuspendedEV'],
-                ],
-            ],
-        ]);
-
-        $oldSession = ChargingSession::query()->create([
-            'user_id' => $user->id,
-            'station_id' => $station->id,
-            'ocpp_connector_id' => 1,
-            'ocpp_id_tag' => 'VOLTA00000001',
-            'ocpp_transaction_id' => '88',
-            'start_source' => 'app',
-            'start_time' => now()->subMinutes(20),
-            'kwh_consumed' => 4,
-            'charge_budget' => 50,
-            'live_metrics' => [
-                // Inflated estimate must not drive carry — settle uses kwh * price = 2.0
-                'budget_spent' => 40,
-                'energy_kwh' => 4,
-            ],
-        ]);
-
-        $response = $this->actingAs($user, 'api')
-            ->postJson('/api/charging/resume', [
-                'station_id' => $station->id,
-                'session_id' => $oldSession->id,
-                'connector_id' => 1,
-            ])
-            ->assertCreated();
-
-        $newSessionId = (int) $response->json('session.id');
-        $newSession = ChargingSession::query()->findOrFail($newSessionId);
-
-        // Settled spent = 4 * 0.50 = 2; carry = 50 - 2 = 48
-        $this->assertEquals(48.0, (float) $newSession->charge_budget);
-        $this->assertEquals(2.0, (float) $oldSession->fresh()->charge_budget);
-    }
-
     public function test_start_on_already_charging_session_skips_remote_start(): void
     {
         config([

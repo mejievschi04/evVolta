@@ -41,37 +41,6 @@ export function findNextStartableConnector(station, activeSessionsAtStation = []
   );
 }
 
-/**
- * Port pe care userul poate apasa Continua (SuspendedEV / SuspendedEVSE / Finishing).
- */
-export function findResumableConnector(station, preferredConnectorId = null) {
-  const connectors = station?.live_status?.connectors;
-  if (!Array.isArray(connectors) || connectors.length === 0) {
-    return null;
-  }
-
-  const preferred = preferredConnectorId != null ? Number(preferredConnectorId) : null;
-
-  const match = (connector) => {
-    if (!connector.can_resume) {
-      return false;
-    }
-    if (connector.occupied_by_other_user) {
-      return false;
-    }
-    return true;
-  };
-
-  if (preferred) {
-    const exact = connectors.find((connector) => Number(connector.id) === preferred && match(connector));
-    if (exact) {
-      return exact;
-    }
-  }
-
-  return connectors.find(match) ?? null;
-}
-
 export function activeSessionsAtStation(activeSessions, stationId) {
   if (!stationId) {
     return [];
